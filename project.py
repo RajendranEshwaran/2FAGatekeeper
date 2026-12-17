@@ -22,7 +22,7 @@ BACKUP_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 
 def main():
     parser = argparse.ArgumentParser(description= "Secure login with 2FA")
-    parser.add_argument("__db", default=DB_FILE, help="user database file")
+   # parser.add_argument("--db", default=DB_FILE, help="user database file")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("signup", help="create an account").add_argument("username")
@@ -40,11 +40,13 @@ def main():
 
     try:
         if args.command == "signup":
-            run_signup(args.username, args.db)
+            secrets = generate_secret()
+            print(f"[singup] new secret for {args.username} : {secrets}")
         elif args.command == "login":
-            run_login(args.username, args.db)
+            print(f"[login] would log in: {args.username}")
         elif args.command == "code":
-            run_code(args.secret, args.once)
+            key = decode_secret(args.secret)
+            print(f"[code] secret is valid {len(key)} : bytes")
         else:
             ok = verify(args.secret, args.code)
             print("✅ Valide Code" if ok else "❌ Invalid code")
@@ -54,6 +56,21 @@ def main():
     except (KeyboardInterrupt, EOFError):
         sys.exit("\n Cancelled")
 
+def generate_secret(length=20):
+    """Return a random base32 secret (20 bytes =160 bits)."""
+    random_bytes = secrets.token_bytes(length)
+    return base64.b32encode(random_bytes).decode().rstrip("=")
+
+def decode_secret(secret):
+    """Turn a base32 secret back into bytes. Raise ValueRrror if its invalid."""
+    clearned = secret.replace("", "").upper()
+    if not clearned:
+        raise ValueError("secret key is empty")
+    clearned += "=" * (-len(cleaned) % 8)
+    try:
+        return base64.b32encode(clearned)
+    except Exception:
+        raise ValueError("secret is not valid Base32")
 
 if __name__ == "__main__":
     main()
