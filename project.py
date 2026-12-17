@@ -45,8 +45,9 @@ def main():
         elif args.command == "login":
             print(f"[login] would log in: {args.username}")
         elif args.command == "code":
-            key = decode_secret(args.secret)
-            print(f"[code] secret is valid {len(key)} : bytes")
+           # key = decode_secret(args.secret)
+          #  print(f"[code] secret is valid {len(key)} : bytes")
+            print(f"[code] current code: {totp(args.secret)}")
         else:
             ok = verify(args.secret, args.code)
             print("✅ Valide Code" if ok else "❌ Invalid code")
@@ -63,14 +64,31 @@ def generate_secret(length=20):
 
 def decode_secret(secret):
     """Turn a base32 secret back into bytes. Raise ValueRrror if its invalid."""
-    clearned = secret.replace("", "").upper()
-    if not clearned:
+    cleaned = secret.replace(" ", "").upper()
+    if not cleaned:
         raise ValueError("secret key is empty")
-    clearned += "=" * (-len(cleaned) % 8)
+    cleaned += "=" * (-len(cleaned) % 8)
     try:
-        return base64.b32encode(clearned)
+        return base64.b32decode(cleaned)
     except Exception:
         raise ValueError("secret is not valid Base32")
+
+def hotp(secret, counter, digits=6, algorithm="sha1"):
+    """RFC 4226: trun a secret + counter into a one-time code."""
+    key = decode_secret(secret)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, algorithm).digest()
+    offset = digest[-1] & 0x0F
+    chunk = digest[offset:offset + 4]
+    number = struct.unpack(">I", chunk)[0] & 0x7FFFFFFF
+    return str(number % 10 ** digits).zfill(digits)
+
+def totp(secret, at=None, step=30, digits=6, algorithm="sha1"):
+    """RFC 6238: HOTP wher the counter is current 30-second time slot."""
+    if at is None:
+        at = time.time()
+    counter = int(at) // step
+    return hotp(secret, counter, digits, algorithm)
 
 if __name__ == "__main__":
     main()
