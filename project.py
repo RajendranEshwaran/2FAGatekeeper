@@ -47,7 +47,8 @@ def main():
         elif args.command == "code":
            # key = decode_secret(args.secret)
           #  print(f"[code] secret is valid {len(key)} : bytes")
-            print(f"[code] current code: {totp(args.secret)}")
+          #  print(f"[code] current code: {time_otp(args.secret)}")
+          run_code(args.secret, args.once)
         else:
             ok = verify(args.secret, args.code)
             print("✅ Valide Code" if ok else "❌ Invalid code")
@@ -73,7 +74,7 @@ def decode_secret(secret):
     except Exception:
         raise ValueError("secret is not valid Base32")
 
-def hotp(secret, counter, digits=6, algorithm="sha1"):
+def hmac_otp(secret, counter, digits=6, algorithm="sha1"):
     """RFC 4226: trun a secret + counter into a one-time code."""
     key = decode_secret(secret)
     msg = struct.pack(">Q", counter)
@@ -83,12 +84,28 @@ def hotp(secret, counter, digits=6, algorithm="sha1"):
     number = struct.unpack(">I", chunk)[0] & 0x7FFFFFFF
     return str(number % 10 ** digits).zfill(digits)
 
-def totp(secret, at=None, step=30, digits=6, algorithm="sha1"):
+def time_otp(secret, at=None, step=30, digits=6, algorithm="sha1"):
     """RFC 6238: HOTP wher the counter is current 30-second time slot."""
     if at is None:
         at = time.time()
     counter = int(at) // step
-    return hotp(secret, counter, digits, algorithm)
+    return hmac_otp(secret, counter, digits, algorithm)
+
+
+def run_code(secret, once=False):
+    """Show the current code with a live countdown, like a authenticator app."""
+    try:
+        while True:
+            now = time.time()
+            left = 30 - int(now) % 30
+            bar = "█" * left + "" * (30 - left)
+            print(f" \r {time_otp(secret, now)} {bar} {left:2d}s ", end="", flush=True)
+            if once:
+                print()
+                return
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print()
 
 if __name__ == "__main__":
     main()
