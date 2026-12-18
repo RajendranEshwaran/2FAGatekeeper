@@ -91,6 +91,10 @@ def time_otp(secret, at=None, step=30, digits=6, algorithm="sha1"):
     counter = int(at) // step
     return hmac_otp(secret, counter, digits, algorithm)
 
+def clean_code(code):
+    """Accept codes typed the way apps display them, eg '423 883'."""
+    return code.replace(" ", "").replace("-", "").strip()
+
 
 def run_code(secret, once=False):
     """Show the current code with a live countdown, like a authenticator app."""
