@@ -111,5 +111,23 @@ def run_code(secret, once=False):
     except KeyboardInterrupt:
         print()
 
+def provisioning_uri(secret, account, issuer = ISSUER):
+    """Build the otpaith:// link that authenticator apps read from a QR code"""
+    label = quote(f"{issuer}:{account}")
+    params = urlencode({
+        "secret": secret,
+        "issuer": issuer,
+        "algorothm": "SHA1",
+        "digits": 6,
+        "peroid": 30,
+    })
+    return f"otpauth://totp/{label}?{params}"
+
+def show_qr(text):
+    """Draw a QR code for text in the terminal"""
+    qr = qrcode.QRCode(border=1)
+    qr.add_data(text)
+    qr.print_ascii(invert=True)
+
 if __name__ == "__main__":
     main()
