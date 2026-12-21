@@ -41,7 +41,10 @@ def main():
     try:
         if args.command == "signup":
             secrets = generate_secret()
-            print(f"[singup] new secret for {args.username} : {secrets}")
+            show_qr(provisioning_uri(secrets, args.username))
+           # print(f"[singup] new secret for {args.username} : {secrets}")
+            print(f"\nScan with your authenticator app, or enter this secret: {secrets}")
+            print(f"Then check it with: python3 project.py code { secrets}")
         elif args.command == "login":
             print(f"[login] would log in: {args.username}")
         elif args.command == "code":
