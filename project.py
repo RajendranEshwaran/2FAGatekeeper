@@ -1,3 +1,15 @@
+
+"""
+Gatekeeper: secure login with two-factor authentication (2FA)
+CS50P Final Project
+
+Commands:
+    python3 project.py signup <username>
+    python3 project.py login <username>
+    python3 project.py code <secret_key> [--once]
+    python3 project.py verify <secret_key> <code>
+"""
+
 import argparse
 import base64
 import getpass
@@ -11,167 +23,211 @@ import re
 import hmac
 import json
 
-
 from urllib.parse import quote, urlencode
 
-ISSUER = "RAJENDRAN ESHWARAN" # display name in authenticator app
-DB_FILE = "users.json" # account saved place
-LOCK_SECONDS = 300 # lockout timer
-BACKUP_COUNT = 8 # backup code count 
-MAX_FAILURES = 5 # max attempt count
-BACKUP_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+# ----------------------------------------------------------------------------
+# Settings
+# ----------------------------------------------------------------------------
+APP_NAME = "RAJENDRAN ESHWARAN"     # name shown in the authenticator app
+ACCOUNTS_FILE = "users.json"        # where accounts are saved (Day 9)
+MAX_FAILED_ATTEMPTS = 5             # wrong tries before the account locks
+LOCKOUT_SECONDS = 300               # how long the lock lasts (5 minutes)
+BACKUP_CODE_COUNT = 8               # how many backup codes to give (Day 8)
+BACKUP_CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"   # no 0/o or 1/l/i
+CODE_LIFETIME_SECONDS = 30          # a new code every 30 seconds
+CODE_LENGTH = 6                     # 6-digit codes
 
+
+# ----------------------------------------------------------------------------
+# Command-line interface
+# ----------------------------------------------------------------------------
 def main():
-    parser = argparse.ArgumentParser(description= "Secure login with 2FA")
-   # parser.add_argument("--db", default=DB_FILE, help="user database file")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(description="Gatekeeper: secure login with 2FA")
+    commands = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("signup", help="create an account").add_argument("username")
-    sub.add_parser("login", help="log in to an account").add_argument("username")
+    signup_command = commands.add_parser("signup", help="create an account")
+    signup_command.add_argument("username")
 
-    code = sub.add_parser("code", help="show live codes (acts as the phone app)")
-    code.add_argument("secret")
-    code.add_argument("--once", action="store_true", help="print one code & exit")
+    login_command = commands.add_parser("login", help="log in to an account")
+    login_command.add_argument("username")
 
-    check = sub.add_parser("verify", help="check one code agains secret")
-    check.add_argument("secret")
-    check.add_argument("code")
+    code_command = commands.add_parser("code", help="show live codes (acts as the phone app)")
+    code_command.add_argument("secret_key")
+    code_command.add_argument("--once", action="store_true", help="print one code and exit")
 
-    args = parser.parse_args()
+    verify_command = commands.add_parser("verify", help="check one code against a secret key")
+    verify_command.add_argument("secret_key")
+    verify_command.add_argument("code")
+
+    user_input = parser.parse_args()
 
     try:
-        if args.command == "signup":
-            secrets = generate_secret()
-            show_qr(provisioning_uri(secrets, args.username))
-            print(f"[singup] new secret for {args.username} : {secrets}")
-            username = args.username.lower()
+        if user_input.command == "signup":
+            username = user_input.username.lower()
+            if not is_valid_username(username):
+                raise ValueError("username must be 3-20 letters, digits or underscores")
 
-            if not validate_username(username):
-                raise ValueError("username must be 3-20 letters, digits or underscore")
-            password = getpass.getpass("Choose a password")
-            problems = validate_password(password)
-            if problems:
-                raise ValueError("Weak password: needs" + ",".join(problems))
-            if getpass.getpass("Repeat Password: ") != password:
-                raise ValueError("Passwords do not match")
-            salt, digets = hash_password(password)
-            print(f"\n test salt: { salt}")
-            print(f"\n test hash: { digets[:32]}...")
-           
-        elif args.command == "login":
-            print(f"[login] would log in: {args.username}")
-        elif args.command == "code":
-           # key = decode_secret(args.secret)
-          #  print(f"[code] secret is valid {len(key)} : bytes")
-          #  print(f"[code] current code: {time_otp(args.secret)}")
-            run_code(args.secret, args.once)
-        else:
-            ok = verify(args.secret, args.code)
-            print("✅ Valide Code" if ok else "❌ Invalid code")
-            sys.exit(0 if ok else 1)
+            password = getpass.getpass("Choose a password: ")
+            password_problems = find_password_problems(password)
+            if password_problems:
+                raise ValueError("weak password: needs " + ", ".join(password_problems))
+            if getpass.getpass("Repeat password: ") != password:
+                raise ValueError("passwords do not match")
+
+            salt, password_hash = hash_password(password)
+            print(f"\n[test] salt: {salt}")
+            print(f"[test] hash: {password_hash[:32]}...")
+
+            secret_key = create_secret_key()
+            print_qr_code(build_authenticator_link(secret_key, username))
+            print(f"\nScan with your authenticator app, or enter this secret key: {secret_key}")
+
+        elif user_input.command == "login":
+            print(f"[login] would log in: {user_input.username}")
+
+        elif user_input.command == "code":
+            show_live_code(user_input.secret_key, user_input.once)
+
+        elif user_input.command == "verify":
+            code_is_valid = is_code_valid(user_input.secret_key, user_input.code)
+            print("✅ Valid code" if code_is_valid else "❌ Invalid code")
+            sys.exit(0 if code_is_valid else 1)
+
     except ValueError as error:
-        sys.exit(f"Erorr {error}")
+        sys.exit(f"Error: {error}")
     except (KeyboardInterrupt, EOFError):
-        sys.exit("\n Cancelled")
+        sys.exit("\nCancelled.")
 
-def generate_secret(length=20):
-    """Return a random base32 secret (20 bytes =160 bits)."""
-    random_bytes = secrets.token_bytes(length)
+
+# ----------------------------------------------------------------------------
+# Secret keys
+# ----------------------------------------------------------------------------
+def create_secret_key(number_of_bytes=20):
+    """Return a new random secret key as Base32 text (20 bytes = 160 bits)."""
+    random_bytes = secrets.token_bytes(number_of_bytes)
     return base64.b32encode(random_bytes).decode().rstrip("=")
 
-def decode_secret(secret):
-    """Turn a base32 secret back into bytes. Raise ValueRrror if its invalid."""
-    cleaned = secret.replace(" ", "").upper()
-    if not cleaned:
+
+def secret_key_to_bytes(secret_key):
+    """Turn Base32 secret-key text back into bytes. Raise ValueError if invalid."""
+    cleaned_key = secret_key.replace(" ", "").upper()
+    if not cleaned_key:
         raise ValueError("secret key is empty")
-    cleaned += "=" * (-len(cleaned) % 8)
+    cleaned_key += "=" * (-len(cleaned_key) % 8)          # restore padding
     try:
-        return base64.b32decode(cleaned)
+        return base64.b32decode(cleaned_key)
     except Exception:
-        raise ValueError("secret is not valid Base32")
-
-def hmac_otp(secret, counter, digits=6, algorithm="sha1"):
-    """RFC 4226: trun a secret + counter into a one-time code."""
-    key = decode_secret(secret)
-    msg = struct.pack(">Q", counter)
-    digest = hmac.new(key, msg, algorithm).digest()
-    offset = digest[-1] & 0x0F
-    chunk = digest[offset:offset + 4]
-    number = struct.unpack(">I", chunk)[0] & 0x7FFFFFFF
-    return str(number % 10 ** digits).zfill(digits)
-
-def time_otp(secret, at=None, step=30, digits=6, algorithm="sha1"):
-    """RFC 6238: HOTP wher the counter is current 30-second time slot."""
-    if at is None:
-        at = time.time()
-    counter = int(at) // step
-    return hmac_otp(secret, counter, digits, algorithm)
-
-def clean_code(code):
-    """Accept codes typed the way apps display them, eg '423 883'."""
-    return code.replace(" ", "").replace("-", "").strip()
+        raise ValueError("secret key is not valid Base32")
 
 
-def find_step(secret, code, at=None, window=1, step=30):
+# ----------------------------------------------------------------------------
+# One-time code algorithms
+# ----------------------------------------------------------------------------
+def generate_counter_code(secret_key, counter, digits=CODE_LENGTH, algorithm="sha1"):
+    """HOTP (RFC 4226): turn a secret key + a counter number into a one-time code."""
+    key_bytes = secret_key_to_bytes(secret_key)
+    counter_bytes = struct.pack(">Q", counter)                       # counter as 8 bytes
+    hmac_result = hmac.new(key_bytes, counter_bytes, algorithm).digest()
+    start_position = hmac_result[-1] & 0x0F                          # last 4 bits: 0-15
+    four_bytes = hmac_result[start_position:start_position + 4]
+    big_number = struct.unpack(">I", four_bytes)[0] & 0x7FFFFFFF     # never negative
+    return str(big_number % 10 ** digits).zfill(digits)             # keep last 6 digits
+
+
+def generate_time_code(secret_key, timestamp=None, slot_seconds=CODE_LIFETIME_SECONDS,
+                       digits=CODE_LENGTH, algorithm="sha1"):
+    """TOTP (RFC 6238): a counter code where the counter is the current 30-second slot."""
+    if timestamp is None:
+        timestamp = time.time()
+    time_slot = int(timestamp) // slot_seconds
+    return generate_counter_code(secret_key, time_slot, digits, algorithm)
+
+
+# ----------------------------------------------------------------------------
+# Checking codes
+# ----------------------------------------------------------------------------
+def normalize_code(typed_code):
+    """Accept codes typed the way apps display them, e.g. '423 883' or '423-883'."""
+    return typed_code.replace(" ", "").replace("-", "").strip()
+
+
+def find_matching_time_slot(secret_key, typed_code, timestamp=None, allowed_drift_slots=1,
+                            slot_seconds=CODE_LIFETIME_SECONDS):
     """
-    Return the 30-second slot a code belongs to, allowing window slots of 
-    clock drift either side, or None ifit doesn't match 
+    Return the 30-second time slot the code belongs to, allowing a little clock
+    drift either side, or None if it doesn't match any of them.
     """
-    if at is None:
-        at = time.time()
-    code = clean_code(code)
-    if not re.fullmatch(r"\d{6}", code):
+    if timestamp is None:
+        timestamp = time.time()
+    typed_code = normalize_code(typed_code)
+    if not re.fullmatch(r"\d{6}", typed_code):
         return None
-    current = int(at) // step
 
-    for s in range(current - window, current + window + 1):
-        if hmac.compare_digest(hmac_otp(secret, s), code):
-            return s
-        return None
-    
-def verify(secret, code, at=None, window=1):
-    """ True if the code is valid right now"""
-    return find_step(secret, code, at, window) is not None
+    current_slot = int(timestamp) // slot_seconds
+    for slot in range(current_slot - allowed_drift_slots, current_slot + allowed_drift_slots + 1):
+        if hmac.compare_digest(generate_counter_code(secret_key, slot), typed_code):
+            return slot
+    return None          # checked every slot and none matched
 
-def run_code(secret, once=False):
-    """Show the current code with a live countdown, like a authenticator app."""
+
+def is_code_valid(secret_key, typed_code, timestamp=None, allowed_drift_slots=1):
+    """True if the code is valid right now."""
+    return find_matching_time_slot(secret_key, typed_code, timestamp, allowed_drift_slots) is not None
+
+
+# ----------------------------------------------------------------------------
+# Live code display
+# ----------------------------------------------------------------------------
+def show_live_code(secret_key, show_once=False):
+    """Show the current code with a live countdown bar, like an authenticator app."""
     try:
         while True:
             now = time.time()
-            left = 30 - int(now) % 30
-            bar = "█" * left + "" * (30 - left)
-            print(f" \r {time_otp(secret, now)} {bar} {left:2d}s ", end="", flush=True)
-            if once:
+            seconds_left = CODE_LIFETIME_SECONDS - int(now) % CODE_LIFETIME_SECONDS
+            countdown_bar = "█" * seconds_left + "░" * (CODE_LIFETIME_SECONDS - seconds_left)
+            current_code = generate_time_code(secret_key, now)
+            print(f"\r  {current_code}   {countdown_bar} {seconds_left:2d}s ", end="", flush=True)
+            if show_once:
                 print()
                 return
             time.sleep(1)
     except KeyboardInterrupt:
         print()
 
-def provisioning_uri(secret, account, issuer = ISSUER):
-    """Build the otpaith:// link that authenticator apps read from a QR code"""
-    label = quote(f"{issuer}:{account}")
-    params = urlencode({
-        "secret": secret,
-        "issuer": issuer,
-        "algorothm": "SHA1",
-        "digits": 6,
-        "peroid": 30,
-    })
-    return f"otpauth://totp/{label}?{params}"
 
-def show_qr(text):
-    """Draw a QR code for text in the terminal"""
+# ----------------------------------------------------------------------------
+# QR code for the phone
+# ----------------------------------------------------------------------------
+def build_authenticator_link(secret_key, account_name, app_name=APP_NAME):
+    """Build the otpauth:// link that authenticator apps read from a QR code."""
+    label = quote(f"{app_name}:{account_name}")
+    settings = urlencode({
+        "secret": secret_key,
+        "issuer": app_name,
+        "algorithm": "SHA1",
+        "digits": CODE_LENGTH,
+        "period": CODE_LIFETIME_SECONDS,
+    })
+    return f"otpauth://totp/{label}?{settings}"
+
+
+def print_qr_code(text):
+    """Draw a QR code for the given text in the terminal."""
     qr = qrcode.QRCode(border=1)
     qr.add_data(text)
     qr.print_ascii(invert=True)
 
-def validate_username(username):
-    """3-20 characters: lowercase letters, digits or underscores"""
-    return re.fullmatch(r"[a-z0-9_]{3,20}", username)
 
-def validate_password(password):
-    """Return a list of problems with the password"""
+# ----------------------------------------------------------------------------
+# Usernames and passwords
+# ----------------------------------------------------------------------------
+def is_valid_username(username):
+    """True if the username is 3-20 lowercase letters, digits or underscores."""
+    return re.fullmatch(r"[a-z0-9_]{3,20}", username) is not None
+
+
+def find_password_problems(password):
+    """Return a list of rules the password breaks (an empty list means it's fine)."""
     problems = []
     if len(password) < 8:
         problems.append("at least 8 characters")
@@ -180,18 +236,21 @@ def validate_password(password):
     if not re.search(r"\d", password):
         problems.append("at least one digit")
     return problems
-    
+
+
 def hash_password(password, salt=None):
-    """Salted scrpt hash. REturns (sal_hex, has_hex)"""
+    """Salted scrypt hash of a password. Returns (salt_hex, password_hash_hex)."""
     if salt is None:
         salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
-    return salt.hex(), digest.hex()
+    password_hash = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return salt.hex(), password_hash.hex()
 
-def check_password(password, salt_hex, hash_hex):
-    """Has the attempt with the stored sal and compare in constant time"""
-    _, digest = hash_password(password, bytes.fromhex(salt_hex))
-    return hmac.compare_digest(digest, hash_hex)
+
+def is_password_correct(password_attempt, salt_hex, stored_hash_hex):
+    """Hash the attempt with the stored salt and compare in constant time."""
+    _, attempt_hash = hash_password(password_attempt, bytes.fromhex(salt_hex))
+    return hmac.compare_digest(attempt_hash, stored_hash_hex)
+
 
 if __name__ == "__main__":
     main()
