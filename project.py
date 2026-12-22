@@ -43,16 +43,28 @@ def main():
         if args.command == "signup":
             secrets = generate_secret()
             show_qr(provisioning_uri(secrets, args.username))
-           # print(f"[singup] new secret for {args.username} : {secrets}")
-            print(f"\nScan with your authenticator app, or enter this secret: {secrets}")
-            print(f"Then check it with: python3 project.py code { secrets}")
+            print(f"[singup] new secret for {args.username} : {secrets}")
+            username = args.username.lower()
+
+            if not validate_username(username):
+                raise ValueError("username must be 3-20 letters, digits or underscore")
+            password = getpass.getpass("Choose a password")
+            problems = validate_password(password)
+            if problems:
+                raise ValueError("Weak password: needs" + ",".join(problems))
+            if getpass.getpass("Repeat Password: ") != password:
+                raise ValueError("Passwords do not match")
+            salt, digets = hash_password(password)
+            print(f"\n test salt: { salt}")
+            print(f"\n test hash: { digets[:32]}...")
+           
         elif args.command == "login":
             print(f"[login] would log in: {args.username}")
         elif args.command == "code":
            # key = decode_secret(args.secret)
           #  print(f"[code] secret is valid {len(key)} : bytes")
           #  print(f"[code] current code: {time_otp(args.secret)}")
-          run_code(args.secret, args.once)
+            run_code(args.secret, args.once)
         else:
             ok = verify(args.secret, args.code)
             print("✅ Valide Code" if ok else "❌ Invalid code")
@@ -99,6 +111,27 @@ def clean_code(code):
     """Accept codes typed the way apps display them, eg '423 883'."""
     return code.replace(" ", "").replace("-", "").strip()
 
+
+def find_step(secret, code, at=None, window=1, step=30):
+    """
+    Return the 30-second slot a code belongs to, allowing window slots of 
+    clock drift either side, or None ifit doesn't match 
+    """
+    if at is None:
+        at = time.time()
+    code = clean_code(code)
+    if not re.fullmatch(r"\d{6}", code):
+        return None
+    current = int(at) // step
+
+    for s in range(current - window, current + window + 1):
+        if hmac.compare_digest(hmac_otp(secret, s), code):
+            return s
+        return None
+    
+def verify(secret, code, at=None, window=1):
+    """ True if the code is valid right now"""
+    return find_step(secret, code, at, window) is not None
 
 def run_code(secret, once=False):
     """Show the current code with a live countdown, like a authenticator app."""
