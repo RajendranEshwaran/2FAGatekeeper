@@ -148,6 +148,17 @@ def validate_password(password):
         problems.append("at least one digit")
     return problems
     
+def hash_password(password, salt=None):
+    """Salted scrpt hash. REturns (sal_hex, has_hex)"""
+    if salt is None:
+        salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return salt.hex(), digest.hex()
+
+def check_password(password, salt_hex, hash_hex):
+    """Has the attempt with the stored sal and compare in constant time"""
+    _, digest = hash_password(password, bytes.fromhex(salt_hex))
+    return hmac.compare_digest(digest, hash_hex)
 
 if __name__ == "__main__":
     main()
