@@ -1,5 +1,6 @@
 import argparse
 import base64
+import getpass
 import hashlib
 import sys
 import time
@@ -9,7 +10,7 @@ import secrets
 import re
 import hmac
 import json
-import getpass
+
 
 from urllib.parse import quote, urlencode
 
@@ -131,6 +132,22 @@ def show_qr(text):
     qr = qrcode.QRCode(border=1)
     qr.add_data(text)
     qr.print_ascii(invert=True)
+
+def validate_username(username):
+    """3-20 characters: lowercase letters, digits or underscores"""
+    return re.fullmatch(r"[a-z0-9_]{3,20}", username)
+
+def validate_password(password):
+    """Return a list of problems with the password"""
+    problems = []
+    if len(password) < 8:
+        problems.append("at least 8 characters")
+    if not re.search(r"[A-Za-z]", password):
+        problems.append("at least one letter")
+    if not re.search(r"\d", password):
+        problems.append("at least one digit")
+    return problems
+    
 
 if __name__ == "__main__":
     main()
