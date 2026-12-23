@@ -251,6 +251,20 @@ def is_password_correct(password_attempt, salt_hex, stored_hash_hex):
     _, attempt_hash = hash_password(password_attempt, bytes.fromhex(salt_hex))
     return hmac.compare_digest(attempt_hash, stored_hash_hex)
 
+# ----------------------------------------------------------------------------
+# Backup recovery codes
+# ----------------------------------------------------------------------------
+
+def create_backup_code(how_many=BACKUP_CODE_COUNT):
+    """Return a list of easy-to-read one-time codes like 'k5b-56fr'. """
+    backup_codes = []
+    for _ in range(how_many):
+        letters = "".join(secrets.choice(BACKUP_CODE_LETTERS) for _ in range(8))
+        backup_codes.append(f"{letters[:4]} - {letters[4:]}")
+        return backup_codes
+    
+    
+
 
 if __name__ == "__main__":
     main()
