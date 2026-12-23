@@ -82,6 +82,13 @@ def main():
             print_qr_code(build_authenticator_link(secret_key, username))
             print(f"\nScan with your authenticator app, or enter this secret key: {secret_key}")
 
+            backup_codes = create_backup_code()
+            backup_code_hashes = [hash_backup_code(code) for code in backup_codes]
+            print(f"\n🔑 Backup codes. Save these somewhere safe; each works ONE TIME")
+            for backup_code in backup_codes:
+                print("  ", backup_code)
+            print(f"\n [test] stored as hashes, eg: {backup_code_hashes[0][:24]}...")
+
         elif user_input.command == "login":
             print(f"[login] would log in: {user_input.username}")
 
@@ -260,10 +267,27 @@ def create_backup_code(how_many=BACKUP_CODE_COUNT):
     backup_codes = []
     for _ in range(how_many):
         letters = "".join(secrets.choice(BACKUP_CODE_LETTERS) for _ in range(8))
-        backup_codes.append(f"{letters[:4]} - {letters[4:]}")
-        return backup_codes
+        backup_codes.append(f"{letters[:4]}-{letters[4:]}")
+    return backup_codes
     
-    
+def hash_backup_code(backup_code):
+    """SHA-256 has of a backup code, ignoring case, spaces and the dash."""
+    normalized = backup_code.strip().lower().replace("-", "").replace(" ", "")
+    return hashlib.sha256(normalized.encode()).hexdigest()
+
+
+def use_backup_code(stored_code_hashes, typed_code):
+    """
+    If the typed code matches an unused backup code, cross it off the list 
+    and return True. Otherwise return false.
+    """
+    typed_hash = hash_backup_code(typed_code)
+    for stored_hash in stored_code_hashes:
+        if hmac.compare_digest(stored_hash, typed_hash):
+            stored_code_hashes.remove(stored_hash)
+            return True
+        return False
+
 
 
 if __name__ == "__main__":
