@@ -288,7 +288,32 @@ def use_backup_code(stored_code_hashes, typed_code):
             return True
         return False
 
+# ----------------------------------------------------------------------------
+# Accounts and Savings
+# ----------------------------------------------------------------------------
 
+def create_account_record(password):
+    """ Buuild a new accout. Returns (account_record, plain_backup_codes)."""
+    salt, password_hash = hash_password(password)
+    backup_codes = create_backup_code()
+    account_record = {
+        "salt": salt,
+        "password_hash": password_hash,
+        "secret_key": create_secret_key(),
+        "backup_code_hashes": [hash_backup_code(code) for code in backup_codes],
+        "last_used_slot": -1,
+        "failed_attempts": 0,
+        "locked_until": 0,
+    }
+    return account_record, backup_codes
+
+def load_accounts(accounts_file=ACCOUNTS_FILE):
+    """ Read all the accounts from the JSON file (an empty dict if it doesnt exist yet)."""
+    try:
+        with open(accounts_file) as file:
+            return json.load(file)
+    except FileNotFoundError:
+        return{}
 
 if __name__ == "__main__":
     main()
