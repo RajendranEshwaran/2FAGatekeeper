@@ -63,32 +63,8 @@ def main():
 
     try:
         if user_input.command == "signup":
-            username = user_input.username.lower()
-            if not is_valid_username(username):
-                raise ValueError("username must be 3-20 letters, digits or underscores")
-
-            password = getpass.getpass("Choose a password: ")
-            password_problems = find_password_problems(password)
-            if password_problems:
-                raise ValueError("weak password: needs " + ", ".join(password_problems))
-            if getpass.getpass("Repeat password: ") != password:
-                raise ValueError("passwords do not match")
-
-            salt, password_hash = hash_password(password)
-            print(f"\n[test] salt: {salt}")
-            print(f"[test] hash: {password_hash[:32]}...")
-
-            secret_key = create_secret_key()
-            print_qr_code(build_authenticator_link(secret_key, username))
-            print(f"\nScan with your authenticator app, or enter this secret key: {secret_key}")
-
-            backup_codes = create_backup_code()
-            backup_code_hashes = [hash_backup_code(code) for code in backup_codes]
-            print(f"\n🔑 Backup codes. Save these somewhere safe; each works ONE TIME")
-            for backup_code in backup_codes:
-                print("  ", backup_code)
-            print(f"\n [test] stored as hashes, eg: {backup_code_hashes[0][:24]}...")
-
+            signup(user_input.username)
+    
         elif user_input.command == "login":
             print(f"[login] would log in: {user_input.username}")
 
@@ -314,6 +290,58 @@ def load_accounts(accounts_file=ACCOUNTS_FILE):
             return json.load(file)
     except FileNotFoundError:
         return{}
+
+def save_accounts(accounts, accounts_file=ACCOUNTS_FILE):
+    """Write all accounts to the JSON file."""
+    with open(accounts_file, "w") as file:
+        json.dump(accounts, file, indent=2)
+
+
+def signup(username, accounts_file=ACCOUNTS_FILE):
+    """Create a new account with password, 2FA and backup codes"""
+    username = username.lower()
+    if not is_valid_username(username):
+        raise ValueError("Username must be 3-2- letters, digits or underscores")
+    
+    accounts = load_accounts(accounts_file)
+
+    if username in accounts:
+        raise ValueError("That username is already taken")
+    
+    password = getpass.getpass("Choose a password")
+    password_problems = find_password_problems(password)
+
+    if password_problems:
+        raise ValueError("Weak passwords: needs" + ",".join(password_problems))
+    if getpass.getpass("Repeat passwords:") != password:
+        raise ValueError("Passwords do not match")
+    
+    accounts_record, backup_codes = create_account_record(password)
+    secret_key = accounts_record["secret_key"]
+
+    print_qr_code(build_authenticator_link(secret_key, username))
+    print(f"\n Scan with your authenticator app, or enter this secret key: {secret_key}")
+
+    #prove the phone is set up correctly before saving (up to 3 tries)
+
+    for _ in range(3):
+        typed_code = input("Enter the 6-digits code your app shows, to confirm.")
+        matching_slot = find_matching_time_slot(secret_key, typed_code)
+        if matching_slot is not None:
+            break
+        print("❌ The code did not match.use the NEWEST entry in your app")
+
+    else:
+        raise ValueError("Code did not match 3 times, so the account was not created")
+    
+    accounts_record["last_used_slot"] = matching_slot
+    accounts[username] = accounts_record
+    save_accounts(accounts, accounts_file)
+
+    print(f"\n 🔑 Backup codes. Save thse somewhere safe: each works ONCE")
+    for backup_code in backup_codes:
+        print("  ", backup_code)
+    print(f"\n ✅ Account '{username}' created with 2FA")
 
 if __name__ == "__main__":
     main()

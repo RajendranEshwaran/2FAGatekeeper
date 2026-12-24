@@ -1,0 +1,20 @@
+{
+  "rajay": {
+    "salt": "9442976f0820534b9a2873d4e24f28bc",
+    "password_hash": "21e964ab3f66c36012b1843739153c59c93b5b8364f3faee86a3cbbc712101b4e4a8005a6fd95faed76a9520d2397c0a1668b73ccb4fc693350ccaa3edef1550",
+    "secret_key": "5KOSRMALRJK4UMH4XFTSV3DZY37XAYKS",
+    "backup_code_hashes": [
+      "44fee4385efd81d06ab11b7b04689ddb20fed9b70415f49c2f84984bfe1bec8e",
+      "d385d429f6b1a795a5c03703c5a3248d755e4862977278102f67681088ff7f30",
+      "d581b4d7f5bf1a66d5932230cfaacfa876f6b486a365c3996c8caf181051ff0a",
+      "d8a7d66e1df176b2a001506be60bbce45ff3e60308430e95d80762de93e1129a",
+      "720326f2ef4eb933d6b8c45f7758d1755fa5377d40ac425b7e4ee605d389b6e3",
+      "f3fc18d9601e94daec3a7a56d97419a22faef54e9ea70748d8a4e00e446d9614",
+      "af633990eb5c757387a5b1266c3b4d55fdeb79b8d68fa20d45894be7346c3393",
+      "ddf27a8d11693a9ae44cf1b728680275ec5ebde448f910617a673f92e0cc4f8d"
+    ],
+    "last_used_slot": 59937719,
+    "failed_attempts": 0,
+    "locked_until": 0
+  }
+}
