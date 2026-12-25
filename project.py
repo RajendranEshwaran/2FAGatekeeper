@@ -1,19 +1,10 @@
 
 """
-Gatekeeper: secure login with two-factor authentication (2FA)
+2FA-Gatekeeper: secure login with two-factor authentication (2FA)
 CS50P Final Project
-
-Commands:
-    python3 project.py signup <username>
-    python3 project.py login <username>
-    python3 project.py code <secret_key> [--once]
-    python3 project.py verify <secret_key> <code>
 """
-
 import argparse
 import base64
-import getpass
-import hashlib
 import sys
 import time
 import struct
@@ -21,7 +12,6 @@ import qrcode
 import secrets
 import re
 import hmac
-import json
 
 from urllib.parse import quote, urlencode
 
@@ -42,14 +32,10 @@ CODE_LENGTH = 6                     # 6-digit codes
 # Command-line interface
 # ----------------------------------------------------------------------------
 def main():
-    parser = argparse.ArgumentParser(description="Gatekeeper: secure login with 2FA")
+    parser = argparse.ArgumentParser(description="2FA-Gatekeeper: secure login with 2FA")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    signup_command = commands.add_parser("signup", help="create an account")
-    signup_command.add_argument("username")
-
-    login_command = commands.add_parser("login", help="log in to an account")
-    login_command.add_argument("username")
+    qr_command = commands.add_parser("qr", help="Show the QR Code")
 
     code_command = commands.add_parser("code", help="show live codes (acts as the phone app)")
     code_command.add_argument("secret_key")
@@ -62,11 +48,11 @@ def main():
     user_input = parser.parse_args()
 
     try:
-        if user_input.command == "signup":
-            signup(user_input.username)
-    
-        elif user_input.command == "login":
-            print(f"[login] would log in: {user_input.username}")
+
+        if user_input.command == "qr":
+            secret_key = create_secret_key()
+            print_qr_code(build_authenticator_link(secret_key, "username"))
+            print(f"\n Scan with your authenticator app, or enter this secret key: {secret_key}")
 
         elif user_input.command == "code":
             show_live_code(user_input.secret_key, user_input.once)
@@ -96,7 +82,7 @@ def secret_key_to_bytes(secret_key):
     cleaned_key = secret_key.replace(" ", "").upper()
     if not cleaned_key:
         raise ValueError("secret key is empty")
-    cleaned_key += "=" * (-len(cleaned_key) % 8)          # restore padding
+    cleaned_key += "=" * (-len(cleaned_key) % 8)         
     try:
         return base64.b32decode(cleaned_key)
     except Exception:
@@ -109,17 +95,17 @@ def secret_key_to_bytes(secret_key):
 def generate_counter_code(secret_key, counter, digits=CODE_LENGTH, algorithm="sha1"):
     """HOTP (RFC 4226): turn a secret key + a counter number into a one-time code."""
     key_bytes = secret_key_to_bytes(secret_key)
-    counter_bytes = struct.pack(">Q", counter)                       # counter as 8 bytes
+    counter_bytes = struct.pack(">Q", counter)                       
     hmac_result = hmac.new(key_bytes, counter_bytes, algorithm).digest()
-    start_position = hmac_result[-1] & 0x0F                          # last 4 bits: 0-15
+    start_position = hmac_result[-1] & 0x0F                          
     four_bytes = hmac_result[start_position:start_position + 4]
-    big_number = struct.unpack(">I", four_bytes)[0] & 0x7FFFFFFF     # never negative
-    return str(big_number % 10 ** digits).zfill(digits)             # keep last 6 digits
+    big_number = struct.unpack(">I", four_bytes)[0] & 0x7FFFFFFF    
+    return str(big_number % 10 ** digits).zfill(digits)  
 
 
 def generate_time_code(secret_key, timestamp=None, slot_seconds=CODE_LIFETIME_SECONDS,
                        digits=CODE_LENGTH, algorithm="sha1"):
-    """TOTP (RFC 6238): a counter code where the counter is the current 30-second slot."""
+    """Time-OTP (RFC 6238): a counter code where the counter is the current 30-second slot."""
     if timestamp is None:
         timestamp = time.time()
     time_slot = int(timestamp) // slot_seconds
@@ -179,7 +165,7 @@ def show_live_code(secret_key, show_once=False):
 
 
 # ----------------------------------------------------------------------------
-# QR code for the phone
+# QR code for the Authenticator phone App
 # ----------------------------------------------------------------------------
 def build_authenticator_link(secret_key, account_name, app_name=APP_NAME):
     """Build the otpauth:// link that authenticator apps read from a QR code."""
@@ -200,151 +186,6 @@ def print_qr_code(text):
     qr.add_data(text)
     qr.print_ascii(invert=True)
 
-
-# ----------------------------------------------------------------------------
-# Usernames and passwords
-# ----------------------------------------------------------------------------
-def is_valid_username(username):
-    """True if the username is 3-20 lowercase letters, digits or underscores."""
-    return re.fullmatch(r"[a-z0-9_]{3,20}", username) is not None
-
-
-def find_password_problems(password):
-    """Return a list of rules the password breaks (an empty list means it's fine)."""
-    problems = []
-    if len(password) < 8:
-        problems.append("at least 8 characters")
-    if not re.search(r"[A-Za-z]", password):
-        problems.append("at least one letter")
-    if not re.search(r"\d", password):
-        problems.append("at least one digit")
-    return problems
-
-
-def hash_password(password, salt=None):
-    """Salted scrypt hash of a password. Returns (salt_hex, password_hash_hex)."""
-    if salt is None:
-        salt = secrets.token_bytes(16)
-    password_hash = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
-    return salt.hex(), password_hash.hex()
-
-
-def is_password_correct(password_attempt, salt_hex, stored_hash_hex):
-    """Hash the attempt with the stored salt and compare in constant time."""
-    _, attempt_hash = hash_password(password_attempt, bytes.fromhex(salt_hex))
-    return hmac.compare_digest(attempt_hash, stored_hash_hex)
-
-# ----------------------------------------------------------------------------
-# Backup recovery codes
-# ----------------------------------------------------------------------------
-
-def create_backup_code(how_many=BACKUP_CODE_COUNT):
-    """Return a list of easy-to-read one-time codes like 'k5b-56fr'. """
-    backup_codes = []
-    for _ in range(how_many):
-        letters = "".join(secrets.choice(BACKUP_CODE_LETTERS) for _ in range(8))
-        backup_codes.append(f"{letters[:4]}-{letters[4:]}")
-    return backup_codes
-    
-def hash_backup_code(backup_code):
-    """SHA-256 has of a backup code, ignoring case, spaces and the dash."""
-    normalized = backup_code.strip().lower().replace("-", "").replace(" ", "")
-    return hashlib.sha256(normalized.encode()).hexdigest()
-
-
-def use_backup_code(stored_code_hashes, typed_code):
-    """
-    If the typed code matches an unused backup code, cross it off the list 
-    and return True. Otherwise return false.
-    """
-    typed_hash = hash_backup_code(typed_code)
-    for stored_hash in stored_code_hashes:
-        if hmac.compare_digest(stored_hash, typed_hash):
-            stored_code_hashes.remove(stored_hash)
-            return True
-        return False
-
-# ----------------------------------------------------------------------------
-# Accounts and Savings
-# ----------------------------------------------------------------------------
-
-def create_account_record(password):
-    """ Buuild a new accout. Returns (account_record, plain_backup_codes)."""
-    salt, password_hash = hash_password(password)
-    backup_codes = create_backup_code()
-    account_record = {
-        "salt": salt,
-        "password_hash": password_hash,
-        "secret_key": create_secret_key(),
-        "backup_code_hashes": [hash_backup_code(code) for code in backup_codes],
-        "last_used_slot": -1,
-        "failed_attempts": 0,
-        "locked_until": 0,
-    }
-    return account_record, backup_codes
-
-def load_accounts(accounts_file=ACCOUNTS_FILE):
-    """ Read all the accounts from the JSON file (an empty dict if it doesnt exist yet)."""
-    try:
-        with open(accounts_file) as file:
-            return json.load(file)
-    except FileNotFoundError:
-        return{}
-
-def save_accounts(accounts, accounts_file=ACCOUNTS_FILE):
-    """Write all accounts to the JSON file."""
-    with open(accounts_file, "w") as file:
-        json.dump(accounts, file, indent=2)
-
-# ----------------------------------------------------------------------------
-# Signup
-# ----------------------------------------------------------------------------
-
-def signup(username, accounts_file=ACCOUNTS_FILE):
-    """Create a new account with password, 2FA and backup codes"""
-    username = username.lower()
-    if not is_valid_username(username):
-        raise ValueError("Username must be 3-2- letters, digits or underscores")
-    
-    accounts = load_accounts(accounts_file)
-
-    if username in accounts:
-        raise ValueError("That username is already taken")
-    
-    password = getpass.getpass("Choose a password")
-    password_problems = find_password_problems(password)
-
-    if password_problems:
-        raise ValueError("Weak passwords: needs" + ",".join(password_problems))
-    if getpass.getpass("Repeat passwords:") != password:
-        raise ValueError("Passwords do not match")
-    
-    accounts_record, backup_codes = create_account_record(password)
-    secret_key = accounts_record["secret_key"]
-
-    print_qr_code(build_authenticator_link(secret_key, username))
-    print(f"\n Scan with your authenticator app, or enter this secret key: {secret_key}")
-
-    #prove the phone is set up correctly before saving (up to 3 tries)
-
-    for _ in range(3):
-        typed_code = input("Enter the 6-digits code your app shows, to confirm.")
-        matching_slot = find_matching_time_slot(secret_key, typed_code)
-        if matching_slot is not None:
-            break
-        print("❌ The code did not match.use the NEWEST entry in your app")
-
-    else:
-        raise ValueError("Code did not match 3 times, so the account was not created")
-    
-    accounts_record["last_used_slot"] = matching_slot
-    accounts[username] = accounts_record
-    save_accounts(accounts, accounts_file)
-
-    print(f"\n 🔑 Backup codes. Save thse somewhere safe: each works ONCE")
-    for backup_code in backup_codes:
-        print("  ", backup_code)
-    print(f"\n ✅ Account '{username}' created with 2FA")
 
 if __name__ == "__main__":
     main()
