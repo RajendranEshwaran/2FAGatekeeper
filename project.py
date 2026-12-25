@@ -296,6 +296,9 @@ def save_accounts(accounts, accounts_file=ACCOUNTS_FILE):
     with open(accounts_file, "w") as file:
         json.dump(accounts, file, indent=2)
 
+# ----------------------------------------------------------------------------
+# Signup
+# ----------------------------------------------------------------------------
 
 def signup(username, accounts_file=ACCOUNTS_FILE):
     """Create a new account with password, 2FA and backup codes"""
