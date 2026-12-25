@@ -19,11 +19,7 @@ from urllib.parse import quote, urlencode
 # Settings
 # ----------------------------------------------------------------------------
 APP_NAME = "RAJENDRAN ESHWARAN"     # name shown in the authenticator app
-ACCOUNTS_FILE = "users.json"        # where accounts are saved (Day 9)
 MAX_FAILED_ATTEMPTS = 5             # wrong tries before the account locks
-LOCKOUT_SECONDS = 300               # how long the lock lasts (5 minutes)
-BACKUP_CODE_COUNT = 8               # how many backup codes to give (Day 8)
-BACKUP_CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"   # no 0/o or 1/l/i
 CODE_LIFETIME_SECONDS = 30          # a new code every 30 seconds
 CODE_LENGTH = 6                     # 6-digit codes
 
@@ -59,8 +55,11 @@ def main():
 
         elif user_input.command == "verify":
             code_is_valid = is_code_valid(user_input.secret_key, user_input.code)
-            print("✅ Valid code" if code_is_valid else "❌ Invalid code")
-            sys.exit(0 if code_is_valid else 1)
+            if code_is_valid:
+                print("✅ Valid code")
+                sys.exit(0)
+            else:
+                print("❌ Invalid code")
 
     except ValueError as error:
         sys.exit(f"Error: {error}")
@@ -136,7 +135,7 @@ def find_matching_time_slot(secret_key, typed_code, timestamp=None, allowed_drif
     for slot in range(current_slot - allowed_drift_slots, current_slot + allowed_drift_slots + 1):
         if hmac.compare_digest(generate_counter_code(secret_key, slot), typed_code):
             return slot
-    return None          # checked every slot and none matched
+    return None
 
 
 def is_code_valid(secret_key, typed_code, timestamp=None, allowed_drift_slots=1):
